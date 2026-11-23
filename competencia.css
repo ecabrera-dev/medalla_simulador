@@ -110,5 +110,5 @@ details.cp-riesgo[open]>summary{margin-bottom:14px}
 /* comparación de compradores */
 #cp-cmp .tbl td{vertical-align:middle}
 #cp-cmp td.cp-top .cc{margin:1px 2px 1px 0}
-#cp-r-prom,#cp-r-cant{display:flex;flex-direction:column;gap:7px}
+#cp-r-pts,#cp-r-prom,#cp-r-cant{display:flex;flex-direction:column;gap:7px}
 .cp-grp select.cp-sel{font:inherit;font-size:12px;height:28px;border:1px solid var(--line);border-radius:6px;padding:0 6px;max-width:200px}
