@@ -112,3 +112,28 @@ details.cp-riesgo[open]>summary{margin-bottom:14px}
 #cp-cmp td.cp-top .cc{margin:1px 2px 1px 0}
 #cp-r-pts,#cp-r-prom,#cp-r-cant{display:flex;flex-direction:column;gap:7px}
 .cp-grp select.cp-sel{font:inherit;font-size:12px;height:28px;border:1px solid var(--line);border-radius:6px;padding:0 6px;max-width:200px}
+/* sedes: filtro de exclusión y desglose por sede */
+.cp-dd{position:relative}
+.cp-dd>summary{list-style:none;cursor:pointer;height:34px;line-height:32px;padding:0 28px 0 10px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:190px;font-size:13px;position:relative}
+.cp-dd>summary::-webkit-details-marker{display:none}
+.cp-dd>summary::after{content:"\25BE";position:absolute;right:10px;color:var(--muted)}
+.cp-dd>div{position:absolute;z-index:20;top:38px;left:0;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(16,24,40,.12);padding:8px 10px;max-height:300px;overflow:auto;min-width:280px;display:flex;flex-direction:column;gap:4px}
+.cp-dd>div label{display:flex;gap:6px;align-items:center;font-size:12.5px;white-space:nowrap;cursor:pointer}
+.cp-sx-note{margin:0 0 12px;padding:8px 12px;border-radius:8px;background:#FFF4DE;border:1px solid #F3C979;color:#6E4B00;font-size:12.5px;line-height:1.8}
+.cp-part tr.cp-sede td{font-size:11.5px;color:var(--muted);padding-top:2px;padding-bottom:2px;border-bottom:0}
+.cp-part tr.cp-sede td.l{padding-left:22px}
+/* compras aceptadas (escenario secuencial) */
+.cp-acept{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 14px;padding:10px 14px;border-radius:10px;background:#EAF3EC;border:1px solid #B9D9C0;color:#24502F;font-size:12.5px}
+.cp-acept .cp-acept-t{flex:1 1 280px;color:#3C6B47}
+.cp-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 4px 2px 10px;border-radius:12px;background:#fff;border:1px solid #9CC9A6;font-weight:600}
+.cp-chip button{border:0;background:transparent;cursor:pointer;color:#8A9A8E;font-size:12px;padding:0 4px}
+.cp-chip button:hover{color:#B4441B}
+.tbl.cp .cp-acc{height:24px;padding:0 10px;font-size:11.5px;border:1px solid var(--line);color:var(--navy)}
+.tbl.cp .cp-acc:hover{background:var(--navy-soft)}
+.cp-acc-det{background:#2F7A45}
+/* paneles de parámetros */
+.cp-panel{margin-bottom:14px}
+.cp-panel>h2{margin:0 0 12px}
+.cp-panel #cp-acept .cp-acept{margin:12px 0 0}
+.tbl.cp tr.cp-sep{cursor:pointer}
+.tbl.cp tr.cp-sep:hover td{background:#E9ECF0}

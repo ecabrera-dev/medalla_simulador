@@ -15,7 +15,7 @@
     z1: 1, z2: 3, z3: 4, z4: 5, wPre: 1, wMae: 0.75, wDoc: 0.75, wPres: 1, wSemi: 1, wVirt: 0.75,
     pTam: 5, wTam: 0.75, wLid: 0.9, nConf: 5, minMk: 0,
     c5: 3.5, c4: 2.25, c3: 1.75, c2: 1,   // cortes del promedio ponderado: Muy alto, Alto, Moderado, Bajo
-    pMA: 2, pA: 1, k5: 50, k4: 20, k3: 3, k2: 1};   // puntos por mercado Muy alto / Alto y cortes de puntos
+    pMA: 5, pA: 3, pM: 0.5, k5: 100, k4: 60, k3: 5, k2: 1};   // puntos por mercado Muy alto / Alto / Moderado y cortes de puntos
   const Q14 = 20;   // Pregunta 14 del formulario de Indecopi: participación conjunta ≥ 20% (fijo)
   // Grupos económicos que cuentan como un solo agente en el IHH (cada universidad se evalúa aparte como posible compra)
   const GRUPOS = [{id: 'G:acuna', n: 'Grupo César Acuña', cods: ['260000052', '260000072', '260000096']}];   // UCV, USS, Autónoma del Perú
@@ -26,7 +26,7 @@
     acuna: {c: 'Grupo César Acuña', n: 'Grupo César Acuña (UCV + USS + Autónoma del Perú)', cods: GRUPOS[0].cods},
     utp: {c: 'UTP', n: 'Universidad Tecnológica del Perú (UTP)', cods: ['260000065']},
   };
-  const FUT_DEF = 'Chiclayo, Ica';   // provincias donde Laureate tendrá presencia
+  const FUT_DEF = 'Chiclayo, Ica, Piura';   // provincias donde Laureate tendrá presencia
   const N_PROM = 6;   // «Promedio de los últimos seis ciclos»
   const CATS = ['Nulo', 'Muy bajo', 'Bajo', 'Moderado', 'Alto', 'Muy alto'];
   const ZONAS = [
@@ -41,7 +41,7 @@
 
   let RAW = null, RES = null;
   // escenario base (el botón «Volver al escenario base» regresa a estos valores)
-  const ST0 = {comp: 'lau', regla: 'pts', lima: 'sl', univ: 'priv', mod: 'sep', aso: 'no', agr: 'fam', sinCast: false,
+  const ST0 = {acept: [], sedesX: [], comp: 'lau', regla: 'pts', lima: 'sl', univ: 'priv', mod: 'sep', aso: 'no', agr: 'fam', sinCast: false,
     sortR: {k: 'cat', d: -1}, sortD: {k: 'pond', d: -1}, target: null, busca: '',
     fZona: 'todos', fNivel: '', fMod: '', fGeo: '', abierto: null};
   const st = Object.assign({per: null}, JSON.parse(JSON.stringify(ST0)));
@@ -173,12 +173,26 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
   const esAsociativa = nom => SUNEDU_ASO.some(n => nrm(nom).includes(n)) || !esSocietaria(nom);
   const famOk = r3 => r3 != null && r3 !== '' && nrm(r3) !== 'no se encuentra';
 
+  // Como tabla() de index.html, pero el encabezado puede no estar en la fila 1 (p. ej. una fila en blanco arriba):
+  // se toma la primera fila con al menos tres celdas con texto después de la columna A.
+  // Ciclo de la hoja Laureate: el ciclo de verano (AAAA-0) se suma al ciclo 1 del mismo año
+  const cicloL = v => String(v ?? '').trim().replace(/-0$/, '-1');
+
+  function tablaFlex(wb, hoja) {
+    const ws = wb.Sheets[hoja];
+    if (!ws) throw new Error(`El Excel no tiene la hoja «${hoja}».`);
+    const a = XLSX.utils.sheet_to_json(ws, {header: 1, raw: true, defval: null, blankrows: true});
+    const ih = Math.max(0, a.findIndex((r, i) => i < 10 && r.filter((v, j) => j > 0 && v != null && v !== '').length >= 3));
+    const iNotas = a.findIndex((r, i) => i < 12 && nrm(r[0]) === 'notas >>');
+    return {h: (a[ih] || []).map(nrm), d: a.slice(iNotas >= 0 ? iNotas + 1 : ih + 3).filter(r => r.some((v, j) => j > 0 && v != null && v !== ''))};
+  }
+
   function leer(wb) {
     // ---- Base_Tuni (todas las filas: pregrado y posgrado)
     const T = tabla(wb, 'Base_Tuni'), H = 'Base_Tuni';
     const c = {cod: col(T, H, 'Código INEI'), nom: col(T, H, 'Nombre Entidad'), ges: col(T, H, 'Tipo_gest', -1, true),
       per: col(T, H, 'Periodo Estandarizado'), niv: col(T, H, 'Nivel Académico'), r3: col(T, H, 'Familia Sunedu'), mf: col(T, H, 'Macro Familia Sunedu'),
-      dep: col(T, H, 'DEPARTAMENTO_LOCAL'), pL: col(T, H, 'PROVINCIA_LOCAL'), pA: col(T, H, 'PROVINCIA_AJUSTADA')};
+      dep: col(T, H, 'DEPARTAMENTO_LOCAL'), dis: col(T, H, 'DISTRITO_LOCAL'), pL: col(T, H, 'PROVINCIA_LOCAL'), pA: col(T, H, 'PROVINCIA_AJUSTADA')};
     const iSep = col(T, H, 'Modalidades separadas', -1, true), iFin = col(T, H, 'Final', -1, true);
     c.semi = col(T, H, 'Semipresencial', iSep); c.pres = col(T, H, 'Presencial', iSep);
     c.p2 = col(T, H, 'Presencial (+semi)', iFin); c.dist = col(T, H, 'A distancia', iFin);
@@ -201,7 +215,7 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       if (!niv) continue;
       if (!famOk(r[c.r3])) { tSinFam++; continue; }
       tuni.push({cod: String(r[c.cod]).trim(), nom: r[c.nom], priv: r[c.ges] === 'Privado', per: String(r[c.per]), niv, r3: r[c.r3],
-        dep: r[c.dep], pL: r[c.pL], pA: r[c.pA], pres: num(r[c.pres]) || 0, semi: num(r[c.semi]) || 0, p2: num(r[c.p2]) || 0, dist: num(r[c.dist]) || 0});
+        dep: r[c.dep], dis: r[c.dis] || '(sin distrito)', pL: r[c.pL], pA: r[c.pA], pres: num(r[c.pres]) || 0, semi: num(r[c.semi]) || 0, p2: num(r[c.p2]) || 0, dist: num(r[c.dist]) || 0});
     }
     // macrofamilia de cada familia: la más frecuente en Base_Tuni (sin «No se encuentra»)
     const cuentaMF = new Map();
@@ -213,13 +227,14 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     }
     const macro = new Map([...cuentaMF].map(([f, g]) => [f, [...g].sort((a, b) => b[1] - a[1])[0][0]]));
     // ---- Laureate
-    const L = tabla(wb, 'Laureate'), HL = 'Laureate';
+    const L = tablaFlex(wb, 'Laureate'), HL = 'Laureate';
     const cl = {emp: col(L, HL, 'Empresa'), sede: col(L, HL, 'Sede'), sedeAj: col(L, HL, 'Sede (ajustado)'),
       tipo: col(L, HL, 'Tipo'), tipoAj: col(L, HL, 'Tipo (ajustado)'), r3: col(L, HL, 'Familia Sunedu'),
       ciclo: col(L, HL, 'Ciclo'), n: col(L, HL, '# Alumnos')};
-    // Hay dos columnas «Modalidad»: la segunda separa semipresencial (Working Adult = híbrido)
+    // Modalidad: «Modalidad (ajustado)» si existe; si no, la segunda columna «Modalidad» (formato anterior)
     const iM1 = col(L, HL, 'Modalidad');
-    cl.mod = L.h.findIndex((x, j) => j > iM1 && x === 'modalidad');
+    cl.mod = L.h.indexOf(nrm('Modalidad (ajustado)'));
+    if (cl.mod < 0) cl.mod = L.h.findIndex((x, j) => j > iM1 && x === 'modalidad');
     if (cl.mod < 0) cl.mod = iM1;
     const lau = [];
     const lSinFam = new Map();   // por ciclo: alumnos de pregrado/posgrado sin Familia Sunedu (no entran)
@@ -229,12 +244,12 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       // Diplomados y cursos cortos no entran: solo pregrado y posgrado (maestrías)
       const niv = ta === 'pregrado' ? 'Pregrado' : ta === 'posgrado' ? (/doctor/i.test(r[cl.tipo] || '') ? 'Doctorado' : 'Maestría') : null;
       if (!niv) continue;
-      if (!famOk(r[cl.r3])) { const k = String(r[cl.ciclo]); lSinFam.set(k, (lSinFam.get(k) || 0) + n); continue; }
+      if (!famOk(r[cl.r3])) { const k = cicloL(r[cl.ciclo]); lSinFam.set(k, (lSinFam.get(k) || 0) + n); continue; }
       const m = modLaureate(r[cl.mod]);
       if (!m) continue;
       const sa = String(r[cl.sedeAj] || '').trim();
       const lima = nrm(sa).startsWith('lima');
-      lau.push({emp: String(r[cl.emp]).trim(), per: String(r[cl.ciclo]), niv, r3: r[cl.r3], m, n,
+      lau.push({emp: String(r[cl.emp]).trim(), sede: String(r[cl.sede] || '').trim() || '(sin sede)', per: cicloL(r[cl.ciclo]), niv, r3: r[cl.r3], m, n,
         prov: lima ? 'Lima' : sa, callao: lima && /callao/i.test(r[cl.sede] || '')});
     }
     // ---- comprador
@@ -248,7 +263,8 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     compra.add(UCAL.cod);
     for (const r of tuni) if (!nomA.has(r.cod)) nomA.set(r.cod, r.nom);
     const sig = cod => { const u = BD.unis.get(cod); return (u && u.s) || nomA.get(cod) || cod; };
-    const empS = e => { const k = [...BD.unis].find(([cod]) => nrm(nomA.get(cod)) === nrm(e)); return k ? sig(k[0]) : e; };
+    const empS = e => { const k = [...BD.unis].find(([cod]) => clave(nomA.get(cod)) === clave(e)); return k ? sig(k[0]) : e; };
+    for (const x of lau) x.es = empS(x.emp);   // sigla de la universidad (UPC, UPN, UCAL)
     const ps = new Set(lau.map(x => x.per));
     const periodos = [...new Set(tuni.map(x => x.per))].filter(p => ps.has(p)).sort();
     // provincias de Laureate con el nombre que usa Base_Tuni
@@ -306,14 +322,15 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
   // comparado con cortes calibrados. Con traslape, mínimo «Muy bajo».
   // Categoría por puntos de mercados riesgosos (regla base): cada mercado con traslape en categoría ponderada
   // Muy alto suma pMA puntos y cada uno en Alto suma pA; los puntos se comparan con cortes. Con traslape, mínimo «Muy bajo».
-  const puntos = (cc, p) => p.pMA * cc[5] + p.pA * cc[4];
+  const puntos = (cc, p) => p.pMA * cc[5] + p.pA * cc[4] + p.pM * cc[3];
   const catPuntos = (pts, nTr, p) => !nTr ? null : pts >= p.k5 ? 5 : pts >= p.k4 ? 4 : pts >= p.k3 ? 3 : pts >= p.k2 ? 2 : 1;
   const catPromedio = (ind, p) => ind == null ? null : ind >= p.c5 ? 5 : ind >= p.c4 ? 4 : ind >= p.c3 ? 3 : ind >= p.c2 ? 2 : 1;
   const licOk = lic => !lic || lic === 'Licenciada';   // sin fila en Base_Universidades: no se excluye
   const periodosSel = () => st.per === 'prom' ? RAW.periodos.slice(-N_PROM) : [st.per];
 
   // Calcula mercados y posibles compras para un comprador ('lau', 'acuna' o 'utp') con los filtros vigentes
-  function calcular(comp) {
+  // acept: compras ya aceptadas [{cod, sedes: [claves de sedes excluidas]}]; pasan a formar parte del comprador
+  function calcular(comp, acept = []) {
     const R = RAW, p = P();
     const niveles = new Set(NIVELES);
     const PS = new Set(periodosSel()), fac = 1 / PS.size;   // promedio: cada ciclo pesa 1/6
@@ -326,14 +343,62 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     // Laureate (UPC + UPN + UCAL) es 'A' si compra, o 'L' (un solo agente competidor) si compra otro
     const firmL = comp === 'lau' ? 'A' : 'L';
     const buy = comp === 'lau' ? null : new Set(COMPRADORES[comp].cods);
+    const acc = new Map(acept.map(a => [a.cod, new Set(a.sedes || [])]));
     const mk = new Map();
     const add = (niv, r3, mi, geo, firm, v) => {
       const k = niv + '|' + r3 + '|' + mi + '|' + geo;
       let m = mk.get(k);
-      if (!m) mk.set(k, m = {niv, r3, mi, mod: MODS[mi][0], geo, f: new Map(), tot: 0});
+      if (!m) mk.set(k, m = {key: k, niv, r3, mi, mod: MODS[mi][0], geo, f: new Map(), tot: 0});
       m.f.set(firm, (m.f.get(firm) || 0) + v); m.tot += v;
     };
     const geoT = (r, virt) => virt ? 'Nacional' : (st.lima === 'lc' ? r.pA : r.pL);
+    const miL = x => x.m === 'dist' ? MODS.length - 1 : (st.mod === 'sep' ? (x.m === 'semi' ? 1 : 0) : 0);
+    const geoL = x => x.m === 'dist' ? 'Nacional' : (st.lima === 'sl' && x.callao ? R.callao : x.prov);
+    const sedeK = r => r.dis + '|' + (st.lima === 'lc' ? r.pA : r.pL);   // sede = distrito (y provincia) de Base_Tuni
+    // alumnos de universidades de Base_Tuni en un mercado, por universidad y distrito: Map('cod|distrito' → alumnos)
+    const porDistrito = (cods, m) => {
+      const campo = MODS[m.mi][1], out = new Map();
+      for (const r of R.tuni) {
+        if (!cods.has(r.cod) || !PS.has(r.per) || r.niv !== m.niv || grp(r.r3) !== m.r3 || geoT(r, campo === 'dist') !== m.geo) continue;
+        const v = (r[campo] || 0) * fac;
+        if (v > 0) { const k = r.cod + '|' + r.dis; out.set(k, (out.get(k) || 0) + v); }
+      }
+      return out;
+    };
+    // alumnos de la hoja Laureate en un mercado, por universidad y sede: Map('sigla|sede' → alumnos)
+    const porSedeL = m => {
+      const out = new Map();
+      for (const x of R.lau) {
+        if (!PS.has(x.per) || x.niv !== m.niv || grp(x.r3) !== m.r3 || miL(x) !== m.mi || geoL(x) !== m.geo) continue;
+        const k = x.es + '|' + x.sede; out.set(k, (out.get(k) || 0) + x.n * fac);
+      }
+      return out;
+    };
+    // sedes (distritos) de una universidad en el alcance, con sus alumnos presenciales y semipresenciales
+    // (los virtuales no se asocian a sedes: su mercado es nacional)
+    const sedesDe = cod => {
+      const out = new Map();
+      for (const r of R.tuni) {
+        if (r.cod !== cod || !PS.has(r.per)) continue;
+        const v = MODS.reduce((s, [, c]) => s + (c === 'dist' ? 0 : r[c] || 0), 0) * fac;
+        if (v > 0) out.set(sedeK(r), (out.get(sedeK(r)) || 0) + v);
+      }
+      return [...out].map(([k, v]) => { const [dis, prov] = k.split('|'); return {k, dis, prov, v}; }).sort((a, b) => b.v - a.v);
+    };
+    // alumnos que quedan fuera de la compra por mercado si se excluyen sedes de la universidad: Map(clave de mercado → alumnos)
+    const exclusion = (cod, sedes) => {
+      const out = new Map();
+      if (!sedes || !sedes.size) return out;
+      for (const r of R.tuni) {
+        if (r.cod !== cod || !PS.has(r.per) || !sedes.has(sedeK(r))) continue;
+        MODS.forEach(([, campo], mi) => {
+          if (campo === 'dist') return;   // los virtuales no dependen de una sede: no se excluyen
+          const v = (r[campo] || 0) * fac;
+          if (v > 0) { const k = r.niv + '|' + grp(r.r3) + '|' + mi + '|' + geoT(r, false); out.set(k, (out.get(k) || 0) + v); }
+        });
+      }
+      return out;
+    };
     // Base_Tuni: resto del mercado (y UCAL mientras no esté en la hoja Laureate)
     for (const r of R.tuni) {
       if (!PS.has(r.per)) continue;
@@ -341,17 +406,21 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       if (!niveles.has(niv)) continue;
       const enL = R.compra.has(r.cod), enB = !!buy && buy.has(r.cod);
       if (enL && !(r.cod === UCAL.cod && R.ucalTuni)) continue;   // UPC y UPN salen de la hoja Laureate
-      if (!enL && !enB && !esUniversidad(r.cod, r.nom)) continue;
+      // todas las entidades de Base_Tuni con grado universitario: universidades, escuelas superiores e institutos
       if (!enL && !enB && st.univ === 'priv' && !r.priv) continue;
-      const firm = enL ? firmL : enB ? 'A' : r.cod;
-      MODS.forEach(([, campo], mi) => { const v = r[campo]; if (v > 0) add(niv, grp(r.r3), mi, geoT(r, campo === 'dist'), firm, v * fac); });
+      const firm0 = enL ? firmL : enB ? 'A' : r.cod, ac = acc.get(r.cod);
+      MODS.forEach(([, campo], mi) => {
+        const v = r[campo];
+        if (!(v > 0)) return;
+        // compra aceptada: sus alumnos pasan al comprador, salvo los presenciales/semipresenciales de sedes excluidas
+        const firm = ac && !(campo !== 'dist' && ac.has(sedeK(r))) ? 'A' : firm0;
+        add(niv, grp(r.r3), mi, geoT(r, campo === 'dist'), firm, v * fac);
+      });
     }
     // Hoja Laureate
     for (const x of R.lau) {
       if (!PS.has(x.per) || !niveles.has(x.niv)) continue;
-      const mi = x.m === 'dist' ? MODS.length - 1 : (st.mod === 'sep' ? (x.m === 'semi' ? 1 : 0) : 0);
-      const geo = x.m === 'dist' ? 'Nacional' : (st.lima === 'sl' && x.callao ? R.callao : x.prov);
-      add(x.niv, grp(x.r3), mi, geo, firmL, x.n * fac);
+      add(x.niv, grp(x.r3), miL(x), geoL(x), firmL, x.n * fac);
     }
     // regiones (departamentos) de cada universidad en el alcance
     const regU = new Map();
@@ -388,27 +457,46 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     // productos (nivel × familia × modalidad) que el comprador ya ofrece en algún ámbito
     const prodA = new Set(mercados.filter(m => m.A > 0).map(m => m.niv + '|' + m.r3 + '|' + m.mi));
     // candidatas: privadas fuera del comprador y fuera de Laureate
-    const priv = new Map(); for (const r of R.tuni) if (r.priv && !R.compra.has(r.cod) && !(buy && buy.has(r.cod))) priv.set(r.cod, r.nom);
+    const priv = new Map(); for (const r of R.tuni) if (r.priv && !R.compra.has(r.cod) && !(buy && buy.has(r.cod)) && !acc.has(r.cod)) priv.set(r.cod, r.nom);
     const zs = [0, p.z1, p.z2, p.z3, p.z4];
-    const evalua = (cod) => {
+    // excl: Map(clave de mercado → alumnos de sedes excluidas): esos alumnos no se compran y quedan con la vendedora
+    const evalua = (cod, excl) => {
       const filas = [];
       for (const m of porU.get(cod) || []) {
-        const B = m.f.get(cod), sB = 100 * B / m.tot;
-        const g = GRUPO_DE.get(cod), sG = g ? 100 * m.ag.get(g.id) / m.tot : sB;   // participación del grupo de la universidad
+        const Bt = m.f.get(cod), Bx = excl ? Math.min(Bt, excl.get(m.key) || 0) : 0, B = Bt - Bx, sB = 100 * B / m.tot;
+        const g = GRUPO_DE.get(cod), sG = 100 * (g ? m.ag.get(g.id) : Bt) / m.tot;   // participación del agente de la universidad (grupo o ella misma)
         const tras = m.A > 0 && B > 0 && m.tot >= p.minMk;   // mercados por debajo del tamaño mínimo no cuentan
         // ΔIHH = (sA+sB)² + (sG−sB)² − sA² − sG² = 2·sB·(sA + sB − sG); sin grupo (sG = sB) queda 2·sA·sB
         const d = tras ? 2 * sB * (m.sA + sB - sG) : 0, post = m.hhi + d;
         const fut = m.fut && B > 0, futP = fut && prodA.has(m.niv + '|' + m.r3 + '|' + m.mi);
         // agente con mayor participación que la entidad fusionada después de la operación
         const ag = g ? g.id : cod;
-        let otro = g && sG > sB ? sG - sB : 0;
+        let otro = sG > sB ? sG - sB : 0;   // lo que queda con el vendedor (resto del grupo o sedes excluidas)
         for (const [k, v] of m.ag) if (k !== 'A' && k !== ag) otro = Math.max(otro, 100 * v / m.tot);
         const lid = tras && otro > m.sA + sB;
         const w = st.sinCast ? 1 : m.w * (lid ? p.wLid : 1);
         const z = tras ? zona(post, d, p) : 0, sc = zs[z], pond = sc * w;
-        filas.push({m, B, sB, sG, g, fut, futP, tras, d, post, z, sc, pond, w, lid, otro, cat: categoria(pond), catZ: categoria(sc), sJ: m.sA + sB, q14: tras && m.sA + sB >= p.q14});
+        // mercado donde Laureate entrará (sin traslape hoy, carrera que ya ofrece en otra provincia): riesgo Moderado
+        const futM = !tras && futP;
+        filas.push({m, B, Bx, sB, sG, g, fut, futP, futM, tras, d, post, z, sc, pond, w, lid, otro, cat: futM ? 3 : categoria(pond), catZ: categoria(sc), sJ: m.sA + sB, q14: tras && m.sA + sB >= p.q14});
       }
       return filas;
+    };
+    // resumen de los mercados de una posible compra: zonas, categorías, puntos y categoría de la operación
+    const resumir = filas => {
+      const tr = filas.filter(f => f.tras);
+      const zc = [0, 0, 0, 0, 0], cc = [0, 0, 0, 0, 0, 0];
+      let suma = 0, max = null, al = 0, alT = 0, alZ2 = 0, nFut = 0;
+      for (const f of filas) {
+        zc[f.z]++; al += f.B;
+        if (!f.tras) { if (f.futM) { cc[3]++; nFut++; } continue; }
+        cc[f.cat]++; suma += f.pond; max = Math.max(max ?? 0, f.pond); alT += f.B; if (f.z >= 2) alZ2 += f.B;
+      }
+      const ind = tr.length ? suma / tr.length : null, pts = puntos(cc, p);
+      const cat = st.regla === 'pts' ? catPuntos(pts, tr.length + nFut, p) : st.regla === 'prom' ? catPromedio(ind, p) : catOperacion(cc, p.nConf);
+      const rk = cat == null ? -1 : st.regla === 'pts' ? cat * 1e6 + pts * 1e2 + (ind || 0) : st.regla === 'prom' ? cat * 1e6 + (ind || 0) * 1e3 + (cc[4] + cc[5])
+        : cat * 1e6 + (cat >= 1 ? cc.slice(cat).reduce((s, v) => s + v, 0) : 0) * 1e3 + (ind || 0);
+      return {zc, cc, nul: zc[0] - nFut, nFut, ind, pts, cat, al, alT, alZ2, nTr: tr.length, nMk: filas.length, ge4: cc[4] + cc[5], max, q14: filas.filter(f => f.q14).length, rk};
     };
     const segA = SEG_A(comp);
     const res = [];
@@ -417,42 +505,30 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       const aso = esAsociativa(priv.get(cod));
       if (aso && st.aso === 'no') continue;
       if (!licOk((BD.unis.get(cod) || {}).lic)) continue;   // sin licencia: no se evalúa (sigue como competidor en el mercado)
-      const filas = evalua(cod), tr = filas.filter(f => f.tras);
-      const zc = [0, 0, 0, 0, 0], cc = [0, 0, 0, 0, 0, 0];
-      let suma = 0, max = null, al = 0, alT = 0, alZ2 = 0;
-      for (const f of filas) {
-        zc[f.z]++; al += f.B;
-        if (!f.tras) continue;
-        cc[f.cat]++; suma += f.pond; max = Math.max(max ?? 0, f.pond); alT += f.B; if (f.z >= 2) alZ2 += f.B;
-      }
-      const ind = tr.length ? suma / tr.length : null;
+      const filas = evalua(cod), rs = resumir(filas);
+      const {zc, cc, ind, pts, cat, al, alT, alZ2, nTr, ge4, max, q14, rk} = rs;
       const segM = new Map();
       for (const f of filas) { const k = f.m.niv + ' ' + f.m.mod.toLowerCase(); segM.set(k, (segM.get(k) || 0) + f.B); }
       const segs = [...segM].sort((a, b) => b[1] - a[1]);
       const regs = [...(regU.get(cod) || new Map())].sort((a, b) => b[1] - a[1]);
-      const pts = puntos(cc, p);
-      const cat = st.regla === 'pts' ? catPuntos(pts, tr.length, p) : st.regla === 'prom' ? catPromedio(ind, p) : catOperacion(cc, p.nConf);
       const u = BD.unis.get(cod) || {};
       const segU = u.seg || 'Resto de privadas';
       const mismoSeg = segA.filter(([sg]) => sg === segU).map(([, sig]) => sig);
-      const ge4 = cc[4] + cc[5];
       const fF = filas.filter(f => f.fut), fP = fF.filter(f => f.futP);
       const futr = {n: fF.length, nP: fP.length, al: fF.reduce((s, f) => s + f.B, 0), alP: fP.reduce((s, f) => s + f.B, 0),
         geos: [...new Set(fF.map(f => f.m.geo))]};
       res.push({cod, s: R.sig(cod), nom: priv.get(cod), seg: segU, lic: u.lic, mismoSeg,
-        al, nMk: filas.length, nTr: tr.length, zc, cc, segs, regs, aso, futr, grupo: GRUPO_DE.get(cod), ind, cat, ge4, max, q14: filas.filter(f => f.q14).length, alT, alZ2,
-        pts, rk: cat == null ? -1 : st.regla === 'pts' ? cat * 1e6 + pts * 1e2 + (ind || 0) : st.regla === 'prom' ? cat * 1e6 + (ind || 0) * 1e3 + (cc[4] + cc[5])
-          : cat * 1e6 + (cat >= 1 ? cc.slice(cat).reduce((s, v) => s + v, 0) : 0) * 1e3 + (ind || 0)});
+        al, nMk: filas.length, nTr, zc, cc, segs, regs, aso, futr, grupo: GRUPO_DE.get(cod), ind, cat, ge4, max, q14, alT, alZ2, pts, rk});
     }
     const mA = mercados.filter(m => m.A > 0);
-    return {p, comp, mercados, res, evalua, fut, alA: mA.reduce((s, m) => s + m.A, 0), nMA: mA.length};
+    return {p, comp, acept, mercados, res, evalua, resumir, sedesDe, exclusion, porDistrito, porSedeL, fut, alA: mA.reduce((s, m) => s + m.A, 0), nMA: mA.length};
   }
 
   // Universidades privadas que no se evalúan: sin alumnos en el periodo elegido, o que no están en Base_Tuni.
   // Se listan al final, en gris, con el motivo y la licencia (Base_Universidades).
   function inactivas(r) {
     const R = RAW, activos = new Set(r.res.map(x => x.cod));
-    const excl = new Set([...R.compra, ...(r.comp === 'lau' ? [] : COMPRADORES[r.comp].cods)]);
+    const excl = new Set([...R.compra, ...(r.comp === 'lau' ? [] : COMPRADORES[r.comp].cods), ...r.acept.map(a => a.cod)]);
     const ps = periodosSel(), perTxt = st.per === 'prom' ? `los últimos ${ps.length} ciclos (${ps[0]} a ${ps[ps.length - 1]})` : st.per;
     const out = [];
     for (const [cod, a] of R.act) {
@@ -478,6 +554,30 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     return out.sort((a, b) => a.s.localeCompare(b.s, 'es'));
   }
 
+  // nombre del comprador con las compras aceptadas
+  const siglaAcept = a => RAW.sig(a.cod) + (a.sedes && a.sedes.length ? ` (sin ${a.sedes.length} sede${a.sedes.length > 1 ? 's' : ''})` : '');
+  const masAcept = (r = RES) => r.acept.length ? ' + ' + r.acept.map(siglaAcept).join(' + ') : '';
+
+  // acepta una compra: la universidad (sin las sedes excluidas) pasa al comprador y se recalculan las demás
+  function aceptar(cod, sedes = []) {
+    if (st.acept.some(a => a.cod === cod)) return;
+    st.acept.push({cod, sedes: sedes.slice()});
+    st.target = null; st.sedesX = []; st.abierto = null;
+    recalcular();
+    $('cp-acept').scrollIntoView({behavior: 'smooth', block: 'center'});
+  }
+  function pintarAcept() {
+    const box = $('cp-acept');
+    if (!st.acept.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="cp-acept">
+      <span><b>Compras aceptadas</b> (escenario secuencial):</span>
+      ${st.acept.map((a, i) => `<span class="cp-chip">${esc(siglaAcept(a))}<button data-i="${i}" title="Deshacer esta compra">✕</button></span>`).join('')}
+      <span class="cp-acept-t">El comprador ahora es <b>${esc(COMPRADORES[RES.comp].c + masAcept())}</b>; las demás posibles compras se evalúan sobre esa base.</span>
+      <button class="btn ghost sm" id="cp-acept-0">Deshacer todas</button></div>`;
+    box.querySelectorAll('.cp-chip button').forEach(b => b.onclick = () => { st.acept.splice(+b.dataset.i, 1); recalcular(); });
+    $('cp-acept-0').onclick = () => { st.acept = []; recalcular(); };
+  }
+
   // ------------------------------------------------------------------ interfaz
   const segBtns = (id, ops, v) => `<div class="seg" id="${id}">${ops.map(([k, n]) => `<button data-v="${k}"${k === v ? ' class="on"' : ''}>${n}</button>`).join('')}</div>`;
   const inp = (k, lbl, step) => `<label>${lbl} <input type="number" id="cp-${k}" value="${DEF[k]}" step="${step}"></label>`;
@@ -490,16 +590,23 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     box.innerHTML = `
     <button class="btn cp-base-btn" id="cp-base" title="Restablece filtros, parámetros de riesgo y detalle a los valores por defecto">↺ Volver al escenario base</button>
     <div class="fuente" id="cp-fuente"></div>
-    <section class="card">
+    <section class="card cp-panel">
+      <h2>Parámetros de definición de mercado <small>periodo, ámbito geográfico, instituciones, modalidades y agrupación de carreras</small></h2>
       <div class="controls">
-        <div class="field"><span>Comprador</span>${segBtns('cp-comp', Object.entries(COMPRADORES).map(([k, c]) => [k, k === 'lau' ? 'Laureate + UCAL' : c.c]), st.comp)}</div>
         <div class="field"><span>Periodo</span><select id="cp-per"></select></div>
         <div class="field"><span>Lima</span>${segBtns('cp-lima', [['lc', 'Lima + Callao'], ['sl', 'Solo Lima']], st.lima)}</div>
-        <div class="field"><span>Universidades en el mercado</span>${segBtns('cp-univ', [['all', 'Privadas y públicas'], ['priv', 'Solo privadas']], st.univ)}</div>
+        <div class="field"><span title="Universidades, escuelas superiores e institutos de Base_Tuni">Instituciones en el mercado</span>${segBtns('cp-univ', [['all', 'Privadas y públicas'], ['priv', 'Solo privadas']], st.univ)}</div>
         <div class="field"><span>Presencial y semipresencial</span>${segBtns('cp-mod', [['sep', 'Separados'], ['jun', 'Un solo mercado']], st.mod)}</div>
-        <div class="field"><span>Privadas asociativas como posible compra</span>${segBtns('cp-aso', [['si', 'Incluir'], ['no', 'Excluir']], st.aso)}</div>
         <div class="field"><span>Agrupación de carreras</span>${segBtns('cp-agr', [['fam', 'Familia Sunedu'], ['macro', 'Macrofamilia Sunedu']], st.agr)}</div>
       </div>
+    </section>
+    <section class="card cp-panel">
+      <h2>Parámetros de compra <small>quién compra, qué universidades se evalúan como posible compra y compras ya aceptadas</small></h2>
+      <div class="controls">
+        <div class="field"><span>Comprador</span>${segBtns('cp-comp', Object.entries(COMPRADORES).map(([k, c]) => [k, k === 'lau' ? 'Laureate + UCAL' : c.c]), st.comp)}</div>
+        <div class="field"><span>Privadas asociativas como posible compra</span>${segBtns('cp-aso', [['si', 'Incluir'], ['no', 'Excluir']], st.aso)}</div>
+      </div>
+      <div id="cp-acept"></div>
     </section>
     <details class="card cp-riesgo">
       <summary><h2>Parámetros de riesgo <small>clic para desplegar · umbrales IHH, puntajes, castigos y regla de categoría</small></h2></summary>
@@ -519,13 +626,13 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
           ${inp('wLid', 'Peso si otro agente queda con más participación', 0.05)}</div>
         <div class="cp-grp"><h3>Categoría de la operación</h3>
           <label>Regla <select id="cp-regla" class="cp-sel"><option value="pts"${st.regla === 'pts' ? ' selected' : ''}>Puntos de mercados riesgosos</option><option value="prom"${st.regla === 'prom' ? ' selected' : ''}>Promedio ponderado (cortes calibrados)</option><option value="cant"${st.regla === 'cant' ? ' selected' : ''}>Cantidad de mercados por categoría</option></select></label>
-          <div id="cp-r-pts">${inp('pMA', 'Puntos por mercado Muy alto', 1)}${inp('pA', 'Puntos por mercado Alto', 1)}${inp('k5', 'Muy alto: puntos ≥', 1)}${inp('k4', 'Alto: puntos ≥', 1)}${inp('k3', 'Moderado: puntos ≥', 1)}${inp('k2', 'Bajo: puntos ≥', 1)}</div>
+          <div id="cp-r-pts">${inp('pMA', 'Puntos por mercado Muy alto', 1)}${inp('pA', 'Puntos por mercado Alto', 1)}${inp('pM', 'Puntos por mercado Moderado', 0.1)}${inp('k5', 'Muy alto: puntos ≥', 1)}${inp('k4', 'Alto: puntos ≥', 1)}${inp('k3', 'Moderado: puntos ≥', 1)}${inp('k2', 'Bajo: puntos ≥', 1)}</div>
           <div id="cp-r-prom">${inp('c5', 'Muy alto: promedio ≥', 0.05)}${inp('c4', 'Alto: promedio ≥', 0.05)}${inp('c3', 'Moderado: promedio ≥', 0.05)}${inp('c2', 'Bajo: promedio ≥', 0.05)}</div>
           <div id="cp-r-cant">${inp('nConf', 'Mercados para confirmar una categoría', 1)}</div>
           ${inp('minMk', 'Tamaño mínimo del mercado (alumnos)', 50)}
           <label>Presencia futura de Laureate (provincias) <input type="text" id="cp-fut" value="${FUT_DEF}" class="cp-fut"></label>
           <p class="cp-regla">Mercado: puntaje ponderado = puntaje de la zona × peso del nivel × peso de la modalidad × peso de tamaño × peso de líder post → ${CATS.map((c, i) => chipC(i)).join(' ')} (≤ 0, 1, 2, 3, 4, 5).<br>
-          <span id="cp-t-pts">Operación (puntos): cada mercado con traslape en categoría Muy alto suma 2 puntos y cada uno en Alto suma 1; el total se compara con los cortes. Con traslape, como mínimo Muy bajo.</span>
+          <span id="cp-t-pts">Operación (puntos): cada mercado en categoría Muy alto suma 5 puntos, cada uno en Alto 3 y cada uno en Moderado 0.5 (incluidos los mercados donde Laureate entrará); el total se compara con los cortes. Con traslape, como mínimo Muy bajo.</span>
           <span id="cp-t-prom">Operación (promedio): promedio de los puntajes ponderados de sus mercados con traslape, comparado con los cortes. Con traslape, como mínimo Muy bajo.</span>
           <span id="cp-t-cant">Operación (cantidad): si al menos <b id="cp-n1">${DEF.nConf}</b> mercados están en una categoría o más, la operación toma esa categoría; si hay de 1 a <b id="cp-n2">${DEF.nConf - 1}</b>, toma la inmediata inferior. Se queda con la más alta.</span> Los mercados con menos alumnos que el mínimo no cuentan como traslape.</p></div>
       </div>
@@ -546,12 +653,15 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       <h2>Detalle de una compra <small>traslapes, participaciones e IHH en cada mercado producto × geográfico</small></h2>
       <div class="controls" style="margin-bottom:14px">
         <div class="field"><span>Universidad</span><select id="cp-target"></select></div>
+        <div class="field"><span>&nbsp;</span><button class="btn sm cp-acc-det" id="cp-acc-det" title="La universidad (sin las sedes excluidas) pasa al comprador y se recalculan las demás compras">✓ Aceptar esta compra</button></div>
         <div class="field"><span>Mercados</span><select id="cp-fz">
           <option value="tras">Con traslape</option><option value="z2">Fuera de zona segura (Z2–Z4)</option><option value="fut">Traslape futuro (presencia futura de Laureate)</option><option value="todos" selected>Todos donde está la universidad</option></select></div>
         <div class="field"><span>Nivel</span><select id="cp-fn"><option value="">Todos</option>${NIVELES.map(n => `<option>${n}</option>`).join('')}</select></div>
         <div class="field"><span>Modalidad</span><select id="cp-fm"></select></div>
         <div class="field"><span>Ámbito</span><select id="cp-fg"></select></div>
+        <div class="field"><span>Excluir sedes del objetivo</span><details class="cp-dd" id="cp-sx-d"><summary id="cp-sx-s">Ninguna</summary><div id="cp-sx"></div></details></div>
       </div>
+      <div id="cp-sx-note"></div>
       <div class="kpis cp-mini" id="cp-det-kpis"></div>
       <div class="tbl-wrap"><table class="tbl cp" id="cp-det"></table></div>
       <p class="cp-nota">Clic en un mercado para ver a todos sus participantes.</p>
@@ -561,20 +671,22 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
         <summary>Notas metodológicas</summary>
         <ul>
           <li><b>Comprador (A):</b> Laureate (UPC + UPN) más UCAL, tratados como una sola empresa. Laureate sale de la hoja «Laureate» (Tipo (ajustado), segunda columna Modalidad, Sede (ajustado), Familia Sunedu, Ciclo y # Alumnos); se excluyen diplomados y cursos cortos. UCAL se toma de Base_Tuni mientras no aparezca en la hoja Laureate; cuando aparezca, se usará la hoja. UPC y UPN de Base_Tuni no se usan, para no contarlas dos veces.</li>
-          <li><b>Resto del mercado:</b> Base_Tuni, solo universidades (tipo de entidad «Universidad» en Base_Universidades). Alumnos por modalidad: con modalidades separadas, columnas Presencial y Semipresencial de «Modalidades separadas >>>» (AO y AN) y A distancia (AR); con un solo mercado presencial, «Presencial (+semi)» (AQ) y A distancia (AR).</li>
+          <li><b>Resto del mercado:</b> Base_Tuni, todas las entidades con grado universitario: universidades, escuelas superiores e institutos (con «Privadas y públicas»; hoy las escuelas superiores e institutos con alumnos son públicos). Las posibles compras y la lista de universidades sin actividad siguen siendo solo privadas. Alumnos por modalidad: con modalidades separadas, columnas Presencial y Semipresencial de «Modalidades separadas >>>» (AO y AN) y A distancia (AR); con un solo mercado presencial, «Presencial (+semi)» (AQ) y A distancia (AR).</li>
           <li><b>Mercado relevante:</b> nivel (pregrado = carrera profesional y segunda especialidad; maestría; doctorado) × Familia Sunedu (o Macrofamilia Sunedu, si se elige esa agrupación) × modalidad × ámbito. Presencial y semipresencial por provincia: PROVINCIA_AJUSTADA (Lima + Callao, columna T) o PROVINCIA_LOCAL (solo Lima, columna S). Virtual: un mercado nacional.</li>
           <li><b>IHH:</b> suma de participaciones al cuadrado (en %), con el comprador como una sola empresa. ΔIHH = 2 × s<sub>A</sub> × s<sub>B</sub>; IHH post = IHH pre + ΔIHH.</li>
           <li><b>Zonas:</b> Z0 sin traslape (A o B sin alumnos en el mercado). Z1: IHH post &lt; 1,500; o 1,500–2,500 con Δ &lt; 200; o &gt; 2,500 con Δ &lt; 100. Z2: 1,500–2,500 con 200 ≤ Δ &lt; Δ alto. Z3: &gt; 2,500 con 100 ≤ Δ &lt; Δ alto, o 1,500–2,500 con Δ ≥ Δ alto. Z4: &gt; 2,500 con Δ ≥ Δ alto (400, supuesto de calibración, no es umbral Indecopi). Umbrales: Lineamientos de Indecopi (2023).</li>
           <li><b>Puntaje ponderado</b> del mercado = puntaje de la zona × peso del nivel × peso de la modalidad × peso de tamaño (0.75 si el mercado está por debajo del percentil 5 de tamaño entre todos los mercados de su ámbito geográfico) × peso de líder post (0.9 si, después de la operación, otro agente queda con más participación que la entidad fusionada). <b>Categoría</b>: la primera cuyo límite superior (0, 1, 2, 3, 4, 5) es ≥ al puntaje.</li>
-          <li><b>Categoría de la operación (regla base): puntos de mercados riesgosos.</b> Cada mercado con traslape en categoría ponderada Muy alto suma 2 puntos y cada uno en Alto suma 1 punto. Cortes: Muy alto ≥ 50, Alto ≥ 20, Moderado ≥ 3, Bajo ≥ 1 y Muy bajo con 0 puntos. Así la categoría depende de cuántos mercados riesgosos tiene la operación, que es lo que pesa en la evaluación de Indecopi.</li>
+          <li><b>Categoría de la operación (regla base): puntos de mercados riesgosos.</b> Cada mercado en categoría ponderada Muy alto suma 5 puntos, cada uno en Alto 3 y cada uno en Moderado 0.5 (incluidos los mercados donde Laureate entrará). Cortes: Muy alto ≥ 100, Alto ≥ 60, Moderado ≥ 5, Bajo ≥ 1 y Muy bajo por debajo. Con estos cortes, al aceptar la compra de USIL, Científica del Sur pasa a Muy alto. Los mercados Moderados (incluidos los futuros de UPN) suman lo suficiente para que operaciones con muchos de ellos, como USS en Chiclayo, lleguen a Moderado. Así la categoría depende de cuántos mercados riesgosos tiene la operación, que es lo que pesa en la evaluación de Indecopi.</li>
           <li><b>Regla alternativa, por promedio ponderado:</b> promedio de los puntajes ponderados de los mercados con traslape, con cortes calibrados: Muy alto ≥ 3.5, Alto ≥ 2.25, Moderado ≥ 1.75, Bajo ≥ 1.0 y Muy bajo por debajo. Los cortes se calibraron para que el escenario base ordene las posibles compras de Laureate según el criterio del equipo.</li>
           <li><b>Regla alternativa, por cantidad de mercados</b>: cada mercado con traslape aporta su categoría ponderada (con los castigos por nivel y modalidad); si al menos N mercados (5 por defecto) están en una categoría o más alta, la operación toma esa categoría; si hay entre 1 y N−1, toma la inmediata inferior; se queda con la más alta. Así, un mercado Muy alto basta para Alto, y cinco lo confirman como Muy alto, sin importar cuántos mercados Z1 tenga la universidad. El promedio ponderado se muestra solo como referencia.</li>
           <li><b>Periodo:</b> un ciclo, o el promedio de alumnos de los últimos seis ciclos comunes a Base_Tuni y la hoja Laureate.</li>
           <li><b>Pregunta 14:</b> mercados con participación conjunta ≥ 20%. Solo indica reporte en el formulario; no cambia el riesgo.</li>
           <li><b>Grupos económicos:</b> el Grupo César Acuña (UCV, USS y Autónoma del Perú) cuenta como un solo agente en el IHH. Cada universidad se evalúa aparte como posible compra: ΔIHH = 2 × s<sub>B</sub> × (s<sub>A</sub> + s<sub>B</sub> − s<sub>Grupo</sub>), que equivale a 2 × s<sub>A</sub> × s<sub>B</sub> cuando la universidad es la única del grupo en el mercado.</li>
-          <li><b>Traslape futuro:</b> mercados presenciales y semipresenciales de las provincias donde Laureate tendrá presencia (Chiclayo e Ica, editable en Parámetros de riesgo) en los que hoy el comprador no tiene alumnos. No entran en la categoría; el número ⚠ cuenta los de carreras que el comprador ya ofrece en otra provincia.</li>
+          <li><b>Traslape futuro:</b> mercados presenciales y semipresenciales de las provincias donde Laureate tendrá presencia (Chiclayo, Ica y Piura, editable en Parámetros de riesgo) en los que hoy el comprador no tiene alumnos. Los de carreras que el comprador ya ofrece en otra provincia (el número ⚠) cuentan como mercados de riesgo Moderado.</li>
           <li><b>Sin castigos:</b> la casilla junto al buscador pone peso 1 a todos los castigos (nivel, modalidad, tamaño y líder post), de modo que la categoría de cada mercado sale solo de su zona.</li>
           <li><b>Comprador:</b> por defecto Laureate (UPC + UPN) + UCAL. También se puede evaluar como comprador al Grupo César Acuña (UCV + USS + Autónoma del Perú) o a UTP, ambos desde Base_Tuni; en ese caso Laureate + UCAL es un solo agente competidor y no se evalúa como compra. «Comparar compradores» muestra el resumen de los tres con los mismos filtros.</li>
+          <li><b>Compras aceptadas:</b> «Aceptar» suma la universidad al comprador (sin las sedes excluidas en el detalle, si las hay) y recalcula las demás posibles compras sobre esa base, para ver si se podría seguir comprando. Se pueden aceptar varias, en orden, y deshacer cada una. Al cambiar de comprador o volver al escenario base se borran. La comparación de compradores usa a cada comprador sin compras aceptadas.</li>
+          <li><b>Sedes:</b> en el detalle de una compra se pueden excluir sedes del objetivo (distrito de Base_Tuni, DISTRITO_LOCAL). Los alumnos presenciales y semipresenciales de esas sedes no se compran: quedan con la universidad vendedora como competidora y se recalculan ΔIHH, zonas, puntos y categoría. Los alumnos virtuales no se asocian a sedes (su mercado es nacional), así que no se excluyen ni se desglosan. Al abrir un mercado presencial o semipresencial, el comprador se desglosa por sede (hoja Laureate, columna Sede) y el objetivo por distrito. En Base_Tuni, el reparto por sede de cada modalidad sale de N_MATRICULADOS de cada local por las proporciones generales de presencial, semipresencial y a distancia; la UCV (Info_real) usa datos reales por sede y Laureate sale de su propia hoja.</li>
           <li><b>Sin licencia:</b> las privadas cuya licencia en Base_Universidades no es «Licenciada» (denegada o sin dato) no se evalúan como posible compra; siguen contando como competidoras en el mercado y aparecen en gris al final.</li>
           <li><b>Universidades sin actividad:</b> al final de la lista, en gris, las privadas sin alumnos en el periodo elegido (con su último ciclo con alumnos y dónde se ubicaban) y las de la lista de Sunedu que no están en Base_Tuni (con su ubicación según Sunedu). No se evalúan. La licencia sale de Base_Universidades (columna Licencia).</li>
           <li>Esta pestaña es un análisis aparte: no cambia el simulador ni sus resultados.</li>
@@ -586,7 +698,9 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       $(id).querySelectorAll('button').forEach(x => x.classList.remove('on')); b.classList.add('on');
       st[key] = b.dataset.v; recalcular();
     });
-    seg('cp-comp', 'comp'); seg('cp-lima', 'lima'); seg('cp-univ', 'univ'); seg('cp-mod', 'mod'); seg('cp-aso', 'aso'); seg('cp-agr', 'agr');
+    seg('cp-comp', 'comp');
+    $('cp-comp').querySelectorAll('button').forEach(b => { const f = b.onclick; b.onclick = () => { st.acept = []; st.sedesX = []; f(); }; });   // otro comprador: sin compras aceptadas
+    seg('cp-lima', 'lima'); seg('cp-univ', 'univ'); seg('cp-mod', 'mod'); seg('cp-aso', 'aso'); seg('cp-agr', 'agr');
     $('cp-per').onchange = () => { st.per = $('cp-per').value; recalcular(); };
     Object.keys(DEF).forEach(k => $('cp-' + k).onchange = recalcular);
     $('cp-fut').onchange = recalcular;
@@ -596,7 +710,9 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     $('cp-cmp-d').ontoggle = () => { if ($('cp-cmp-d').open) pintarCmp(); };
     $('cp-sinc').onchange = () => { st.sinCast = $('cp-sinc').checked; recalcular(); };
     $('cp-busca').oninput = () => { st.busca = $('cp-busca').value; pintarRes(); };
-    $('cp-target').onchange = () => { st.target = $('cp-target').value; st.abierto = null; pintarDet(); };
+    $('cp-target').onchange = () => { st.target = $('cp-target').value; st.abierto = null; st.sedesX = []; pintarDet(); };
+    $('cp-acc-det').onclick = () => { if (st.target) aceptar(st.target, st.sedesX); };
+    $('cp-sx-d').ontoggle = () => { st.sxOpen = $('cp-sx-d').open; };
     $('cp-fz').onchange = () => { st.fZona = $('cp-fz').value; pintarDet(); };
     $('cp-fn').onchange = () => { st.fNivel = $('cp-fn').value; pintarDet(); };
     $('cp-fm').onchange = () => { st.fMod = $('cp-fm').value; pintarDet(); };
@@ -604,7 +720,8 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
   }
 
   function recalcular() {
-    RES = calcular(st.comp);
+    RES = calcular(st.comp, st.acept);
+    pintarAcept();
     const mods = [...new Set(RES.mercados.map(m => m.mod))];
     if (!mods.includes(st.fMod)) st.fMod = '';
     $('cp-fm').innerHTML = '<option value="">Todas</option>' + mods.map(m => `<option${m === st.fMod ? ' selected' : ''}>${m}</option>`).join('');
@@ -620,11 +737,10 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     let txt;
     if (RES.comp === 'lau') {
       const comp = [...R.emps, ...(R.ucalTuni ? ['UCAL'] : [])].join(' + ');
-      const sinFam = ps.reduce((s, p) => s + (R.lSinFam.get(p) || 0), 0) / ps.length;
-      if (sinFam >= 1) av.push(`<span class="warn" title="Filas de pregrado o posgrado de la hoja Laureate sin Familia Sunedu (p. ej. «_Masters Incl Other»); no entran al cálculo. Diplomados y cursos cortos se excluyen siempre.">${fmt(sinFam)} alumnos de Laureate sin Familia Sunedu</span>`);
-      txt = `Comprador: <b>${esc(comp)}</b> · Laureate desde la hoja «Laureate» (sin diplomados ni cursos cortos)${R.ucalTuni ? ', UCAL desde Base_Tuni' : ''}`;
+      // filas sin Familia Sunedu (p. ej. NCUK Foundation Year) quedan fuera del cálculo, sin aviso
+      txt = `Comprador: <b>${esc(comp + masAcept())}</b> · Laureate desde la hoja «Laureate» (sin diplomados ni cursos cortos)${R.ucalTuni ? ', UCAL desde Base_Tuni' : ''}`;
     } else {
-      txt = `Comprador: <b>${esc(COMPRADORES[RES.comp].n)}</b> · desde Base_Tuni · Laureate (UPC + UPN + UCAL) cuenta como un solo agente competidor y no se evalúa como compra`;
+      txt = `Comprador: <b>${esc(COMPRADORES[RES.comp].n + masAcept())}</b> · desde Base_Tuni · Laureate (UPC + UPN + UCAL) cuenta como un solo agente competidor y no se evalúa como compra`;
     }
     $('cp-fuente').innerHTML = `<span>${txt}</span>
       <span>${fmt(RES.alA)} alumnos del comprador en ${fmt(RES.nMA)} mercados · ${esc(perTxt)}</span>${av.join('')}`;
@@ -640,7 +756,7 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     const {r, conT, cats} = resumen(RES);
     const k = (t, v, d, cl = '') => `<div class="kpi ${cl}"><div class="t">${t}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
     $('cp-kpis').innerHTML =
-      k('Comprador · ' + esc(COMPRADORES[RES.comp].c), fmt(RES.alA), 'alumnos en el alcance elegido') +
+      k('Comprador · ' + esc(COMPRADORES[RES.comp].c + masAcept()), fmt(RES.alA), 'alumnos en el alcance elegido') +
       k('Mercados relevantes', `${fmt(RES.nMA)} <small>/ ${fmt(RES.mercados.length)}</small>`, `${fmt(RES.nMA)} con presencia del comprador, de ${fmt(RES.mercados.length)} en total`) +
       k('Posibles compras', fmt(r.res.length), `${fmt(conT.length)} con al menos un traslape`) +
       k('Riesgo muy alto', fmt(cats[5]), 'posibles compras', cats[5] ? 'alert' : '') +
@@ -650,7 +766,7 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
 
   // ¿cómo se vería el resumen con otro comprador? (mismos filtros y parámetros)
   function pintarCmp() {
-    const filas = Object.keys(COMPRADORES).map(c => resumen(c === RES.comp ? RES : calcular(c)));
+    const filas = Object.keys(COMPRADORES).map(c => resumen(c === RES.comp ? RES : calcular(c, [])));   // compras aceptadas: solo para el comprador actual
     const th = '<tr><th class="l">Comprador</th><th>Alumnos</th><th>Mercados con presencia</th><th>Posibles compras</th><th>Con traslape</th>' +
       [5, 4, 3].map(c => `<th>${CATS[c]}</th>`).join('') + '<th>Bajo o menos</th><th class="l">Distribución</th><th class="l">Compras de mayor riesgo</th><th></th></tr>';
     const rows = filas.map(({r, conT, cats, top}) => `<tr class="${r.comp === RES.comp ? 'sel' : ''}">
@@ -675,11 +791,12 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     {k: 'nTr', n: 'Con traslape', t: 'Mercados donde también está el comprador'},
     ...[0, 1, 2, 3, 4, 5].map(i => ({k: 'c' + i, n: CATS[i], tf: p => tipC(i, p)})),
     {k: 'dist', n: 'Resumen', l: true, ns: true, t: 'Mercados con traslape por categoría ponderada'},
-    {k: 'pts', n: 'Puntos', tf: p => `Puntos de mercados riesgosos: ${p.pMA} por cada mercado Muy alto + ${p.pA} por cada mercado Alto (categoría ponderada)`},
+    {k: 'pts', n: 'Puntos', tf: p => `Puntos de riesgo: ${p.pMA} por cada mercado Muy alto + ${p.pA} por cada mercado Alto + ${p.pM} por cada mercado Moderado (incluidos los futuros de Laureate)`},
     {k: 'ind', n: 'Promedio pond.', t: 'Promedio de los puntajes ponderados de los mercados con traslape (referencial)'},
+    {k: 'acc', n: '', ns: true, t: 'Aceptar la compra: la universidad pasa al comprador y se recalculan las demás'},
     {k: 'cat', n: 'Categoría', tf: p => st.regla === 'pts' ? `Puntos: Muy alto ≥ ${p.k5}, Alto ≥ ${p.k4}, Moderado ≥ ${p.k3}, Bajo ≥ ${p.k2}, Muy bajo < ${p.k2}` : st.regla === 'prom' ? `Promedio ponderado: Muy alto ≥ ${p.c5}, Alto ≥ ${p.c4}, Moderado ≥ ${p.c3}, Bajo ≥ ${p.c2}, Muy bajo < ${p.c2}` : 'Por cantidad de mercados en cada categoría (ver Parámetros de riesgo)'},
   ];
-  const valR = (x, k) => k === 's' ? x.s.toLowerCase() : k === 'c0' ? x.zc[0] : k[0] === 'c' && k.length === 2 ? x.cc[+k[1]] : k === 'reg' ? x.regs.length : k === 'cat' ? x.rk : x[k];
+  const valR = (x, k) => k === 's' ? x.s.toLowerCase() : k === 'c0' ? x.nul : k[0] === 'c' && k.length === 2 ? x.cc[+k[1]] : k === 'reg' ? x.regs.length : k === 'cat' ? x.rk : x[k];
   // explicación breve de cada zona y categoría (con los parámetros vigentes)
   const n0 = v => v.toLocaleString('en-US');
   // detalle de rangos de IHH post y ΔIHH de cada zona
@@ -724,22 +841,25 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       <td class="l cp-reg" title="${esc(x.regs.map(([d, v]) => `${d}: ${fmt(v)} alumnos`).join('\n'))}">${x.futr.n ? celFut(x) + ' ' : ''}${x.regs.length ? lista(x.regs, 2, ([d]) => d) : '<span class="nd">–</span>'}</td>
       <td class="l cp-seg" title="${esc(x.segs.map(([sg, v]) => `${sg}: ${fmt(v)} alumnos`).join('\n'))}">${NIVELES.filter(nv => x.segs.some(([sg]) => sg.startsWith(nv))).map(nv => `<span class="cp-sg">${NIV_C[nv]}</span>`).join('')}</td>
       <td>${fmt(x.al)}</td><td>${x.nMk}</td><td>${x.nTr || '<span class="nd">0</span>'}</td>
-      ${[0, 1, 2, 3, 4, 5].map(c => { const v = c ? x.cc[c] : x.zc[0]; return `<td>${v ? `<span class="cc c${c} cp-n" title="${esc(CATS[c] + ': ' + tipC(c, RES.p))}">${v}</span>` : '<span class="nd">·</span>'}</td>`; }).join('')}
+      ${[0, 1, 2, 3, 4, 5].map(c => { const v = c ? x.cc[c] : x.nul; return `<td>${v ? `<span class="cc c${c} cp-n" title="${esc(CATS[c] + ': ' + tipC(c, RES.p))}">${v}</span>` : '<span class="nd">·</span>'}</td>`; }).join('')}
       <td class="l">${barra(x.cc, x.nTr)}</td>
-      <td>${x.nTr ? `<b>${x.pts}</b>` : '<span class="nd">·</span>'}</td>
+      <td>${x.nTr || x.nFut ? `<b>${f1(x.pts)}</b>` : '<span class="nd">·</span>'}</td>
       <td>${x.ind == null ? '–' : f2(x.ind)}</td>
+      <td><button class="btn ghost sm cp-acc" data-cod="${x.cod}" title="Aceptar esta compra y ver cómo quedan las demás">Aceptar</button></td>
       <td>${chipC(x.cat)}</td></tr>`).join('');
     const licTxt = l => !l ? 'Licencia: sin dato (no está en Base_Universidades)' : l === 'Licencia Denegada' ? '<b>Licencia denegada</b>' : 'Licencia: ' + esc(l);
-    const rowsI = ina.length ? `<tr class="cp-sep"><td class="l stk" colspan="2">Sin licencia o sin actividad en el periodo · no se evalúan</td><td colspan="${COLS_R.length - 2}"></td></tr>` + ina.map(x => `<tr class="cp-inact">
+    const rowsI = ina.length ? `<tr class="cp-sep" id="cp-ina-t" title="Clic para mostrar u ocultar"><td class="l stk" colspan="2">${st.verIna ? "▾" : "▸"} Sin licencia o sin actividad en el periodo · no se evalúan (${ina.length})</td><td class="l" colspan="${COLS_R.length - 2}">${st.verIna ? "clic para ocultar" : "clic para mostrar"}</td></tr>` + (st.verIna ? ina : []).map(x => `<tr class="cp-inact">
       <td class="l cp-uni stk"><span class="name" title="${esc(x.nom)}">${esc(x.s)}</span>${x.seg || x.aso ? `<span class="tag">${esc([x.seg, x.aso ? 'asociativa' : ''].filter(Boolean).join(' · '))}</span>` : ''}</td>
       <td class="l cp-reg" title="${esc((x.ubicaba ? 'Departamentos en su último ciclo con alumnos: ' : 'Ubicación según Sunedu: ') + x.deps.join(', '))}">${x.deps.length ? (x.ubicaba ? '<span class="nd">ubicaba:</span> ' : '') + lista(x.deps.map(d => [d]), 2, ([d]) => d) : '<span class="nd">–</span>'}</td>
       <td class="l cp-motivo" colspan="${COLS_R.length - 2}">${esc(x.motivo)} · ${licTxt(x.lic)}</td></tr>`).join('') : '';
     $('cp-res').innerHTML = `<tr>${th}</tr>${rows}${rowsI}`;
+    if ($('cp-ina-t')) $('cp-ina-t').onclick = () => { st.verIna = !st.verIna; pintarRes(); };
     $('cp-res').querySelectorAll('th').forEach(t => {
       const c = COLS_R.find(c => c.k === t.dataset.k);
       if (c.ns) return;
       t.onclick = () => { st.sortR = {k: c.k, d: st.sortR.k === c.k ? -st.sortR.d : (c.k === 's' ? 1 : -1)}; pintarRes(); };
     });
+    $('cp-res').querySelectorAll('.cp-acc').forEach(b => b.onclick = e => { e.stopPropagation(); aceptar(b.dataset.cod); });
     $('cp-res').querySelectorAll('tr.row').forEach(tr => tr.onclick = () => {
       st.target = tr.dataset.cod; st.abierto = null; $('cp-target').value = st.target; pintarRes(); pintarDet();
       $('cp-det-card').scrollIntoView({behavior: 'smooth', block: 'start'});
@@ -757,7 +877,7 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
 
   const COLS_D = [
     {k: 'niv', n: 'Nivel', l: true, stk: 1}, {k: 'r3', n: 'Familia Sunedu', l: true, stk: 2}, {k: 'mod', n: 'Modalidad', l: true}, {k: 'geo', n: 'Ámbito', l: true},
-    {k: 'tot', n: 'Mercado', t: 'Alumnos en el mercado relevante'}, {k: 'nF', n: 'Univ.', t: 'Universidades en el mercado'},
+    {k: 'tot', n: 'Mercado', t: 'Alumnos en el mercado relevante'}, {k: 'nF', n: 'Instit.', t: 'Instituciones en el mercado (universidades, escuelas superiores e institutos)'},
     {k: 'A', n: 'Alumnos A'}, {k: 'B', n: 'Alumnos B'}, {k: 'sA', n: 's A'}, {k: 'sB', n: 's B'}, {k: 'sJ', n: 's A+B'},
     {k: 'hhi', n: 'IHH pre'}, {k: 'd', n: 'ΔIHH'}, {k: 'post', n: 'IHH post'},
     {k: 'z', n: 'Zona'}, {k: 'sc', n: 'Puntaje'}, {k: 'w', n: 'Peso'}, {k: 'pond', n: 'Ponderado'}, {k: 'cat', n: 'Categoría'},
@@ -767,9 +887,27 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     sA: f.m.sA, sB: f.sB, sJ: f.sJ, hhi: f.m.hhi, d: f.d, post: f.post, z: f.z, sc: f.sc, w: f.w, pond: f.pond, cat: f.cat}[k]);
 
   function pintarDet() {
-    const x = RES.res.find(r => r.cod === st.target);
+    let x = RES.res.find(r => r.cod === st.target);
     if (!x) { $('cp-det').innerHTML = ''; $('cp-det-kpis').innerHTML = ''; return; }
-    const todas = RES.evalua(x.cod);
+    // sedes del objetivo (distrito de Base_Tuni) y escenario sin las sedes excluidas
+    const sedes = RES.sedesDe(x.cod);
+    st.sedesX = st.sedesX.filter(k => sedes.some(sd => sd.k === k));
+    const sx = new Set(st.sedesX);
+    $('cp-sx-s').textContent = sx.size ? `${sx.size} sede${sx.size > 1 ? 's' : ''} excluida${sx.size > 1 ? 's' : ''}` : 'Ninguna';
+    $('cp-sx').innerHTML = (sx.size ? '<button class="btn ghost sm" id="cp-sx-0">Quitar exclusiones</button>' : '') +
+      '<p class="nd" style="margin:0 0 4px;font-size:11.5px">Alumnos presenciales y semipresenciales; los virtuales no se asocian a sedes.</p>' + sedes.map(sd => `<label><input type="checkbox" value="${esc(sd.k)}"${sx.has(sd.k) ? ' checked' : ''}> ${esc(sd.dis)} <span class="nd">(${esc(sd.prov)}) · ${fmt(sd.v)}</span></label>`).join('');
+    $('cp-sx-d').open = !!st.sxOpen;
+    $('cp-sx').querySelectorAll('input').forEach(i => i.onchange = () => {
+      st.sedesX = [...$('cp-sx').querySelectorAll('input:checked')].map(c => c.value); pintarDet();
+    });
+    if ($('cp-sx-0')) $('cp-sx-0').onclick = () => { st.sedesX = []; pintarDet(); };
+    const excl = sx.size ? RES.exclusion(x.cod, sx) : null;
+    const todas = RES.evalua(x.cod, excl);
+    const x0 = x;
+    if (excl) x = Object.assign({}, x, RES.resumir(todas));
+    const alX = todas.reduce((a, f) => a + f.Bx, 0);
+    $('cp-sx-note').innerHTML = excl ? `<div class="cp-sx-note">Escenario <b>sin las sedes</b> ${esc(sedes.filter(sd => sx.has(sd.k)).map(sd => sd.dis).join(', '))}: ${fmt(alX)} alumnos presenciales y semipresenciales quedan con la vendedora (siguen en el mercado como competidores; los virtuales no se asocian a sedes y se compran igual).
+      Categoría: ${chipC(x0.cat)} → ${chipC(x.cat)} · puntos ${f1(x0.pts)} → <b>${f1(x.pts)}</b> · promedio ${x0.ind == null ? '–' : f2(x0.ind)} → ${x.ind == null ? '–' : f2(x.ind)}</div>` : '';
     const geos = [...new Set(todas.map(f => geoN(f.m.geo)))].sort((a, b) => (b === 'Nacional') - (a === 'Nacional') || a.localeCompare(b, 'es'));
     if (!geos.includes(st.fGeo)) st.fGeo = '';
     $('cp-fg').innerHTML = '<option value="">Todos</option>' + geos.map(g => `<option${g === st.fGeo ? ' selected' : ''}>${esc(g)}</option>`).join('');
@@ -784,7 +922,7 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       kk('Alumnos', fmt(x.al), `total de la universidad en el alcance${x.mismoSeg.length ? ` · <span class="cp-mseg-t">mismo segmento que ${esc(x.mismoSeg.join(' y '))} (${esc(x.seg)})</span>` : ''}`) +
       kk('Mercados con traslape', `${x.nTr} <small>/ ${x.nMk}</small>`, `${x.al ? Math.round(100 * x.alT / x.al) : 0}% de sus ${fmt(x.al)} alumnos`) +
       kk('Por zona', [0, 1, 2, 3, 4].map(z => chipZ(z, x.zc[z])).join(' '), 'Z0 · Z1 · Z2 · Z3 · Z4') +
-      kk('Por riesgo', [0, 1, 2, 3, 4, 5].map(c => `<span class="cc c${c}" title="${CATS[c]}">${c ? x.cc[c] : x.zc[0]}</span>`).join(' '), 'Nulo · Muy bajo · Bajo · Moderado · Alto · Muy alto') +
+      kk('Por riesgo', [0, 1, 2, 3, 4, 5].map(c => `<span class="cc c${c}" title="${CATS[c]}">${c ? x.cc[c] : x.nul}</span>`).join(' '), 'Nulo · Muy bajo · Bajo · Moderado · Alto · Muy alto') +
       kk('Fuera de zona segura', fmt(x.alZ2), 'alumnos de la universidad en Z2–Z4') +
       kk('Pregunta 14', x.q14, `mercados con s A+B ≥ ${Q14}%`) +
       kk('Traslape futuro', fu.n ? `⚠ ${fu.nP} <small>/ ${fu.n}</small>` : '0', fu.n ? `mercados en ${esc(fu.geos.join(', '))} · ${fmt(fu.alP)} alumnos con la misma carrera que el comprador` : `sin mercados en ${esc(futTxt())}`);
@@ -795,10 +933,10 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
       const open = st.abierto === id;
       let html = `<tr class="row${open ? ' sel' : ''}${f.tras ? '' : ' fuera'}" data-id="${esc(id)}">
         <td class="l stk stk1">${f.m.niv}</td><td class="l cp-fam stk stk2" title="${esc(f.m.r3)}">${esc(f.m.r3)}</td><td class="l">${f.m.mod}</td><td class="l">${esc(geoN(f.m.geo))}${f.fut ? ` <span class="cp-fut-b${f.futP ? '' : ' off'}" title="${esc(f.futP ? 'Laureate tendrá presencia aquí y ya ofrece esta carrera en otra provincia' : 'Laureate tendrá presencia aquí; hoy no ofrece esta carrera')}">futuro</span>` : ''}</td>
-        <td>${fmt(f.m.tot)}</td><td>${f.m.f.size}</td><td>${fmt(f.m.A)}</td><td>${fmt(f.B)}</td>
+        <td>${fmt(f.m.tot)}</td><td>${f.m.f.size}</td><td>${fmt(f.m.A)}</td><td${f.Bx ? ` class="cp-wx" title="${esc(fmt(f.Bx) + ' alumnos de sedes excluidas quedan con la vendedora')}"` : ''}>${fmt(f.B)}</td>
         <td>${pc(f.m.sA)}</td><td>${pc(f.sB)}</td><td${f.q14 ? ' class="cp-q14" title="Pregunta 14"' : ''}>${pc(f.sJ)}</td>
         <td>${fmt(f.m.hhi)}</td><td>${f.tras ? fmt(f.d) : '–'}</td><td>${f.tras ? fmt(f.post) : '–'}</td>
-        <td>${chipZ(f.z)}</td><td>${f.sc}</td><td title="${esc(tipPeso(f))}" class="${f.m.peq || f.lid ? 'cp-wx' : ''}">${f2(f.w)}</td><td><b>${f2(f.pond)}</b></td><td>${chipC(f.cat)}</td></tr>`;
+        <td>${chipZ(f.z)}</td><td>${f.sc}</td><td title="${esc(tipPeso(f))}" class="${f.m.peq || f.lid ? 'cp-wx' : ''}">${f2(f.w)}</td><td><b>${f2(f.pond)}</b></td><td${f.futM ? ' title="Mercado donde Laureate entrará: se cuenta como riesgo Moderado"' : ''}>${chipC(f.cat)}${f.futM ? ' <span class="cp-fut-b">futuro</span>' : ''}</td></tr>`;
       if (open) html += `<tr class="cp-sub"><td colspan="${COLS_D.length}">${participantes(f, x)}</td></tr>`;
       return html;
     }).join('');
@@ -828,9 +966,25 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     for (const p of xs) p.vp = p.firm === 'A' ? p.v + f.B : p.firm === ag ? p.v - f.B : p.v;
     for (const p of xs) { p.s = 100 * p.v / m.tot; p.sp = 100 * p.vp / m.tot; }
     xs.sort((a, b) => b.v - a.v);
-    const MAX = 12, top = xs.slice(0, MAX), resto = xs.slice(MAX);
+    const MAX = 12, top = xs.slice(0, MAX);
+    for (const k of ['A', ag]) if (!top.some(p => p.firm === k)) { const p = xs.find(p => p.firm === k); if (p) top.push(p); }   // comprador y objetivo siempre visibles
+    const resto = xs.filter(p => !top.includes(p));
+    // desglose por sede: comprador (hoja Laureate por sede, o Base_Tuni por distrito) y objetivo (Base_Tuni por distrito)
+    const sx = new Set(st.sedesX), sedeX = dis => [...sx].some(k => k.split('|')[0] === dis);
+    const subA = [...(RES.comp === 'lau' ? RES.porSedeL(m) : RES.porDistrito(new Set(COMPRADORES[RES.comp].cods), m))]
+      .map(([k, v]) => { const [a, b] = k.split('|'); return {lbl: (RES.comp === 'lau' ? a : RAW.sig(a)) + ' · ' + b, v}; })
+      .concat(m.geo === 'Nacional' ? [] : RES.acept.flatMap(a => [...RES.porDistrito(new Set([a.cod]), m)]
+        .filter(([k]) => !(a.sedes || []).some(sk => sk.split('|')[0] === k.split('|')[1]))
+        .map(([k, v]) => ({lbl: RAW.sig(a.cod) + ' · ' + k.split('|')[1] + ' (aceptada)', v}))))
+      .sort((a, b) => b.v - a.v);
+    const subB = [...RES.porDistrito(new Set([x.cod]), m)].map(([k, v]) => ({dis: k.split('|')[1], v})).sort((a, b) => b.v - a.v);
+    const subFila = (lbl, v, vp, nota) => `<tr class="cp-sede"><td class="l">↳ ${esc(lbl)}${nota ? ` <span class="nd">${nota}</span>` : ''}</td><td>${fmt(v)}</td><td>${pc(100 * v / m.tot)}</td><td></td><td></td>
+      <td class="cp-xp">${vp == null ? '–' : fmt(vp)}</td><td class="cp-xp">${vp == null ? '' : pc(100 * vp / m.tot)}</td><td class="cp-xp"></td><td class="cp-xp"></td></tr>`;
+    const virt = m.geo === 'Nacional';   // mercado virtual: los alumnos no se asocian a sedes
+    const subs = firm => virt ? '' : firm === 'A' ? subA.map(o => subFila(o.lbl, o.v, o.v)).join('')
+      : firm === ag ? subB.map(o => { const ex = sedeX(o.dis); return subFila(RAW.sig(x.cod) + ' · ' + o.dis, o.v, ex ? o.v : null, ex ? 'excluida: queda con la vendedora' : '→ comprador'); }).join('') : '';
     const nombre = firm => {
-      if (firm === 'A') return 'Comprador: ' + COMPRADORES[RES.comp].n;
+      if (firm === 'A') return 'Comprador: ' + COMPRADORES[RES.comp].n + masAcept();
       if (firm === 'L') return 'Laureate (UPC + UPN + UCAL)';
       const g = GRUPOS.find(g => g.id === firm);
       if (!g) return RAW.sig(firm);
@@ -839,13 +993,14 @@ Universidad Católica San José|Lima|Lima|A`.split('\n').map(l => { const [n, de
     const sh = v => `<span class="cp-sh"><b style="width:${Math.min(100, v)}%"></b></span>`;
     const fila = (cl, nom, v, s, sp, vp) => `<tr class="${cl}"><td class="l">${nom}</td><td>${fmt(v)}</td><td>${pc(s)}</td><td>${fmt(s * s)}</td><td class="l">${sh(s)}</td>
       <td class="cp-xp">${fmt(vp)}</td><td class="cp-xp">${vp ? pc(sp) : '–'}</td><td class="cp-xp">${vp ? fmt(sp * sp) : '–'}</td><td class="l cp-xp">${sh(sp)}</td></tr>`;
-    const rows = top.map(p => fila(p.firm === 'A' ? 'cpA' : p.firm === ag ? 'cpB' : '', esc(nombre(p.firm)) + (p.firm === ag && !f.g ? ' <span class="nd">→ comprador</span>' : ''), p.v, p.s, p.sp, p.vp)).join('');
+    const rows = top.map(p => fila(p.firm === 'A' ? 'cpA' : p.firm === ag ? 'cpB' : '', esc(nombre(p.firm)) + (p.firm === ag && !f.g && !f.Bx ? ' <span class="nd">→ comprador</span>' : ''), p.v, p.s, p.sp, p.vp) + subs(p.firm)).join('');
     const sum = (xs, k) => xs.reduce((a, p) => a + p[k], 0), sq = (xs, k) => xs.reduce((a, p) => a + p[k] * p[k], 0);
     const r = resto.length ? `<tr><td class="l nd">${resto.length} universidades más</td><td>${fmt(sum(resto, 'v'))}</td><td>${pc(sum(resto, 's'))}</td><td>${fmt(sq(resto, 's'))}</td><td></td>
       <td class="cp-xp">${fmt(sum(resto, 'vp'))}</td><td class="cp-xp">${pc(sum(resto, 'sp'))}</td><td class="cp-xp">${fmt(sq(resto, 'sp'))}</td><td class="cp-xp"></td></tr>` : '';
     const tot = `<tr class="cp-tot"><td class="l">Total (IHH)</td><td>${fmt(m.tot)}</td><td>100.0%</td><td>${fmt(sq(xs, 's'))}</td><td></td>
       <td class="cp-xp">${fmt(m.tot)}</td><td class="cp-xp">100.0%</td><td class="cp-xp">${fmt(sq(xs, 'sp'))}</td><td class="cp-xp"></td></tr>`;
-    return `<table class="cp-part"><tr><th class="l">Participante</th><th>Alumnos</th><th>Part. ex ante</th><th>s²</th><th></th>
+    const notaV = virt ? '<p class="cp-nota" style="margin:6px 0 0">Mercado virtual (nacional): los alumnos a distancia no se asocian a sedes.</p>' : '';
+    return notaV + `<table class="cp-part"><tr><th class="l">Participante</th><th>Alumnos</th><th>Part. ex ante</th><th>s²</th><th></th>
       <th class="cp-xp">Alumnos ex post</th><th class="cp-xp">Part. ex post</th><th class="cp-xp">s² ex post</th><th class="cp-xp"></th></tr>${rows}${r}${tot}</table>`;
   }
 
